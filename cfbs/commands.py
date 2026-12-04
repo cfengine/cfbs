@@ -86,8 +86,9 @@ from cfbs.utils import (
     write_json,
     rm,
     cp,
-    sh,
+    run_program,
     is_a_commit_hash,
+    GIT_CLONE_OPTIONS,
 )
 
 from cfbs.pretty import (
@@ -930,8 +931,8 @@ def _download_dependencies(config: CFBSConfig, redownload=False, ignore_versions
                         % (module["subdirectory"], name, url)
                         + "Please check cfbs.json for possible typos."
                     )
-                sh("git clone %s %s" % (url, commit_dir))
-                sh("(cd %s && git checkout %s)" % (commit_dir, commit))
+                run_program(["git", "clone", *GIT_CLONE_OPTIONS, "--", url, commit_dir])
+                run_program(["git", "checkout", commit], directory=commit_dir)
             else:
                 try:
                     versions = get_json(_VERSION_INDEX)
@@ -945,9 +946,8 @@ def _download_dependencies(config: CFBSConfig, redownload=False, ignore_versions
                     raise CFBSExitError(
                         "Cannot verify checksum of the '%s' module" % name
                     )
-                module_archive_url = os.path.join(
-                    _MODULES_URL, name, commit + ".tar.gz"
-                )
+                # A URL, so "/" on every OS (os.path.join gives "\" on Windows)
+                module_archive_url = "%s/%s/%s.tar.gz" % (_MODULES_URL, name, commit)
                 fetch_archive(
                     module_archive_url, checksum, directory=commit_dir, with_index=False
                 )

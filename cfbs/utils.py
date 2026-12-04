@@ -7,6 +7,7 @@ import json
 import copy
 import subprocess
 import hashlib
+import stat
 import urllib
 import urllib.request  # needed on some platforms
 import urllib.error
@@ -86,18 +87,45 @@ class CFBSValidationError(Exception):
             super().__init__("Error in cfbs.json for module '%s': " % name + message)
 
 
+def _windows_posix_shell():
+    """Git for Windows' sh.exe (bin\\sh.exe puts its Unix tools first on PATH), else any sh on PATH."""
+    git = shutil.which("git")
+    if git:
+        directory = os.path.dirname(os.path.realpath(git))
+        for _ in range(3):  # git.exe is in cmd\, bin\ or mingw64\bin\ of the Git folder
+            for candidate in ("bin", "usr\\bin"):
+                sh_exe = os.path.join(directory, candidate, "sh.exe")
+                if os.path.isfile(sh_exe):
+                    return sh_exe
+            directory = os.path.dirname(directory)
+    return shutil.which("sh")
+
+
 def _sh(cmd: str):
     # print(cmd)
+    args = cmd  # type: Union[str, List[str]]
+    shell = True
+    if sys.platform == "win32":
+        # Commands and build steps are POSIX shell, which cmd.exe can't run
+        posix_shell = _windows_posix_shell()
+        if not posix_shell:
+            raise CFBSExitError(
+                "Command '%s' needs a POSIX shell - on Windows, install Git for Windows (https://gitforwindows.org)"
+                % cmd
+            )
+        args, shell = [posix_shell, "-c", cmd], False
     try:
         return subprocess.run(
-            cmd,
-            shell=True,
+            args,
+            shell=shell,
             check=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
         )
     except subprocess.CalledProcessError as e:
-        raise CFBSExitError("Command failed - %s\n%s" % (cmd, e.stdout.decode("utf-8")))
+        raise CFBSExitError(
+            "Command failed - %s\n%s" % (cmd, e.stdout.decode("utf-8", "replace"))
+        )
 
 
 def sh(cmd: str, directory=None):
@@ -106,15 +134,32 @@ def sh(cmd: str, directory=None):
     return _sh(cmd)
 
 
+def run_program(args: List[str], directory=None):
+    """Runs a program without a shell, so it works the same on every OS (Windows included)."""
+    try:
+        return subprocess.run(
+            args,
+            cwd=directory,
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+    except subprocess.CalledProcessError as e:
+        raise CFBSExitError(
+            "Command failed - %s\n%s"
+            % (" ".join(args), e.stdout.decode("utf-8", "replace"))
+        )
+    except OSError as e:
+        raise CFBSExitError("Command failed - %s\n%s" % (" ".join(args), e))
+
+
+# Clones are module sources: keep files byte for byte (Git for Windows defaults to autocrlf=true)
+GIT_CLONE_OPTIONS = ["--config", "core.autocrlf=false"]
+
+
 def cli_tool_present(name: str):
     """Returns whether the CLI tool `name` exists on the system."""
-    try:
-        subprocess.check_call(
-            ["command -v " + name], stdout=subprocess.DEVNULL, shell=True
-        )
-        return True
-    except subprocess.CalledProcessError:
-        return False
+    return shutil.which(name) is not None
 
 
 def display_diff(path_A, path_B):
@@ -158,22 +203,47 @@ def touch(path: str):
         above = os.path.dirname(path)
         if not os.path.exists(above):
             mkdir(above)
-    sh("touch %s" % path)
+    Path(path).touch()
+
+
+def long_path(path: str) -> str:
+    """On Windows, the extended-length form of `path`, so files deeper than 260 characters work too."""
+    if sys.platform != "win32" or path.startswith("\\\\?\\"):
+        return path
+    # abspath drops a trailing separator, which means "into this directory" for cp
+    trailing = "\\" if path.endswith(("/", "\\")) else ""
+    path = os.path.abspath(path).rstrip("\\") + trailing
+    if path.startswith("\\\\"):  # \\server\share\...
+        return "\\\\?\\UNC\\" + path[2:]
+    return "\\\\?\\" + path
+
+
+def _make_writable_and_retry(function, path, _error):
+    """rmtree error handler: Windows refuses to delete read-only files, like git's objects."""
+    os.chmod(path, stat.S_IWRITE)
+    function(path)
 
 
 def rm(path: str, missing_ok=False):
+    path = long_path(path)
     if not missing_ok:
         assert os.path.exists(path)
     if missing_ok and not os.path.exists(path):
         return False
     if os.path.isdir(path):
-        rmtree(path)
+        if sys.platform != "win32":
+            rmtree(path)
+        elif sys.version_info >= (3, 12):
+            rmtree(path, onexc=_make_writable_and_retry)
+        else:
+            rmtree(path, onerror=_make_writable_and_retry)
     else:  # Assume path is a file
         os.remove(path)  # Will raise exception if missing
     return True
 
 
 def cp(src, dst):
+    src, dst = long_path(src), long_path(dst)
     if os.path.isfile(src):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copy2(src, dst)

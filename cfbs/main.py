@@ -8,6 +8,7 @@ import logging as log
 import os
 import traceback
 import pathlib
+import sys
 
 from cfbs.git import CFBSGitError
 from cfbs.validate import validate_index_string
@@ -286,6 +287,11 @@ def main() -> int:
 
     The only thing we want to do here is call _main() and handle exceptions (errors).
     """
+    if sys.platform == "win32":
+        # Redirected output uses the ANSI code page there, which can't encode e.g. emoji
+        reconfigure = getattr(sys.stdout, "reconfigure", None)
+        if reconfigure:
+            reconfigure(errors="backslashreplace")
     if os.getenv("CFBACKTRACE") == "1":
         r = _main()
         return r
