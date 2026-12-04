@@ -31,6 +31,7 @@ from cfbs.utils import (
     pad_right,
     read_json,
     rm,
+    run_program,
     save_file,
     sh,
     strip_left,
@@ -211,11 +212,14 @@ def _perform_append_step(args, source, destination, prefix):
     if dst in [".", "./"]:
         dst = ""
     print("%s append '%s' 'masterfiles/%s'" % (prefix, src, dst))
+    if not os.path.isfile(os.path.join(source, src)):
+        raise CFBSExitError("'%s' is not a file" % src)
     src, dst = os.path.join(source, src), os.path.join(destination, dst)
     if not os.path.exists(dst):
         touch(dst)
     assert os.path.isfile(dst)
-    sh("cat '%s' >> '%s'" % (src, dst))
+    with open(src, "rb") as src_file, open(dst, "ab") as dst_file:
+        shutil.copyfileobj(src_file, dst_file)
 
 
 def _perform_directory_step(args, source, destination, prefix):
@@ -274,7 +278,9 @@ def _path_if_already_shipped(path, build_modules, destination):
             rel = os.path.relpath(abs_path, module_root)
             dst = "" if dst in (".", "./") else dst
             dest = os.path.join(destination, dst, rel)
-            return "$(sys.inputdir)/" + os.path.relpath(dest, destination)
+            # "/" in policy on every OS (relpath gives "\" on Windows)
+            rel_dest = os.path.relpath(dest, destination).replace(os.sep, "/")
+            return "$(sys.inputdir)/" + rel_dest
     return None
 
 
@@ -331,7 +337,7 @@ def _localize_file_inputs(name, input_data, destination, build_modules):
                 "built masterfiles - refusing to copy it" % rel_path
             )
         cp(rel_path, dest)
-        dest_rel = os.path.relpath(dest, destination)
+        dest_rel = os.path.relpath(dest, destination).replace(os.sep, "/")
         localized_paths.append(dest_rel)
         return "$(sys.inputdir)/" + dest_rel
 
@@ -438,7 +444,10 @@ def _perform_policy_files_step(args, destination, prefix):
             files.append(file)
         elif file.endswith("/"):
             cf_files = find("out/masterfiles/" + file, extension=".cf")
-            files += (strip_left(f, "out/masterfiles/") for f in cf_files)
+            # def.json inputs use "/" on every OS (os.walk gives "\" on Windows)
+            files += (
+                strip_left(f, "out/masterfiles/").replace(os.sep, "/") for f in cf_files
+            )
         else:
             raise CFBSExitError(
                 "Unsupported filetype '%s' for build step 'policy_files': " % file
@@ -610,7 +619,7 @@ def perform_build(config: CFBSConfig, diffs_filename=None) -> int:
     _warn_if_input_paths_extra_unsupported("out/masterfiles", config["build"])
     print("")
     print("Generating tarball...")
-    sh("( cd out/ && tar -czf masterfiles.tgz masterfiles )")
+    run_program(["tar", "-czf", "masterfiles.tgz", "masterfiles"], directory="out")
     print("\nBuild complete, ready to deploy 🐿")
     print(" -> Directory: out/masterfiles")
     print(" -> Tarball:   out/masterfiles.tgz")
