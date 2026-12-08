@@ -16,9 +16,18 @@ import zipfile
 import pytest
 
 import cfbs.internal_file_management as internal_file_management
+import cfbs.utils
 from cfbs.build import _localize_file_inputs, _perform_append_step
 from cfbs.internal_file_management import _clone_and_checkout, fetch_archive
-from cfbs.utils import CFBSExitError, cli_tool_present, file_sha256, run_program, touch
+from cfbs.utils import (
+    CFBSExitError,
+    _windows_posix_shell,
+    cli_tool_present,
+    file_sha256,
+    run_program,
+    sh,
+    touch,
+)
 
 
 def _write(path, text=""):
@@ -82,6 +91,39 @@ def test_localized_file_inputs_use_slashes_on_windows(tmp_path, monkeypatch):
         localized = _localize_file_inputs("script", input_data, "out/masterfiles", [])
     assert localized == ["services/cfbs/deploy.sh"]
     assert input_data[0]["response"] == "$(sys.inputdir)/services/cfbs/deploy.sh"
+
+
+def test_windows_posix_shell_is_found_next_to_git(tmp_path, monkeypatch):
+    git = str(tmp_path / "Git" / "cmd" / "git.exe")
+    _write(git)
+    _write(str(tmp_path / "Git" / "bin" / "sh.exe"))
+    monkeypatch.setattr(
+        shutil, "which", lambda name: git if name == "git" else "/elsewhere/sh"
+    )
+    expected = os.path.join(os.path.realpath(str(tmp_path)), "Git", "bin", "sh.exe")
+    assert _windows_posix_shell() == expected
+
+
+def test_windows_posix_shell_falls_back_to_path(monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda name: None if name == "git" else "sh")
+    assert _windows_posix_shell() == "sh"
+
+
+def test_sh_on_windows_runs_a_posix_shell(monkeypatch):
+    posix_shell = shutil.which("sh")
+    monkeypatch.setattr(cfbs.utils, "_windows_posix_shell", lambda: posix_shell)
+    with monkeypatch.context() as m:
+        m.setattr(sys, "platform", "win32")
+        result = sh("A='a b' && echo \"$A\"")
+    assert result.stdout.strip() == b"a b"
+
+
+def test_sh_on_windows_without_a_posix_shell(monkeypatch):
+    monkeypatch.setattr(cfbs.utils, "_windows_posix_shell", lambda: None)
+    with monkeypatch.context() as m:
+        m.setattr(sys, "platform", "win32")
+        with pytest.raises(CFBSExitError, match="POSIX shell"):
+            sh("echo hi")
 
 
 def test_run_program(tmp_path):

@@ -87,12 +87,37 @@ class CFBSValidationError(Exception):
             super().__init__("Error in cfbs.json for module '%s': " % name + message)
 
 
+def _windows_posix_shell():
+    """Git for Windows' sh.exe (bin\\sh.exe puts its Unix tools first on PATH), else any sh on PATH."""
+    git = shutil.which("git")
+    if git:
+        directory = os.path.dirname(os.path.realpath(git))
+        for _ in range(3):  # git.exe is in cmd\, bin\ or mingw64\bin\ of the Git folder
+            for candidate in ("bin", "usr\\bin"):
+                sh_exe = os.path.join(directory, candidate, "sh.exe")
+                if os.path.isfile(sh_exe):
+                    return sh_exe
+            directory = os.path.dirname(directory)
+    return shutil.which("sh")
+
+
 def _sh(cmd: str):
     # print(cmd)
+    args = cmd  # type: Union[str, List[str]]
+    shell = True
+    if sys.platform == "win32":
+        # Commands and build steps are POSIX shell, which cmd.exe can't run
+        posix_shell = _windows_posix_shell()
+        if not posix_shell:
+            raise CFBSExitError(
+                "Command '%s' needs a POSIX shell - on Windows, install Git for Windows (https://gitforwindows.org)"
+                % cmd
+            )
+        args, shell = [posix_shell, "-c", cmd], False
     try:
         return subprocess.run(
-            cmd,
-            shell=True,
+            args,
+            shell=shell,
             check=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
