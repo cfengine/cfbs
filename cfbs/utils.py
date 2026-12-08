@@ -8,6 +8,7 @@ import json
 import copy
 import subprocess
 import hashlib
+import stat
 import urllib
 import urllib.request  # needed on some platforms
 import urllib.error
@@ -228,6 +229,11 @@ def rm(path: str, missing_ok=False):
     if missing_ok and not os.path.exists(path):
         return False
     if os.path.isdir(path):
+        if sys.platform == "win32":
+            # Windows refuses to delete read-only files, like git's objects
+            for root, _, files in os.walk(path):
+                for name in files:
+                    os.chmod(os.path.join(root, name), stat.S_IWRITE)
         rmtree(path)
     else:  # Assume path is a file
         os.remove(path)  # Will raise exception if missing
