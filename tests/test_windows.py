@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import types
 import zipfile
 
 import pytest
@@ -18,12 +19,13 @@ import pytest
 import cfbs.internal_file_management as internal_file_management
 import cfbs.utils
 from cfbs.build import _localize_file_inputs, _perform_append_step
-from cfbs.internal_file_management import _clone_and_checkout, fetch_archive
+from cfbs.internal_file_management import _clone_and_checkout, _extract, fetch_archive
 from cfbs.utils import (
     CFBSExitError,
     _windows_posix_shell,
     cli_tool_present,
     file_sha256,
+    long_path,
     run_program,
     sh,
     touch,
@@ -91,6 +93,34 @@ def test_localized_file_inputs_use_slashes_on_windows(tmp_path, monkeypatch):
         localized = _localize_file_inputs("script", input_data, "out/masterfiles", [])
     assert localized == ["services/cfbs/deploy.sh"]
     assert input_data[0]["response"] == "$(sys.inputdir)/services/cfbs/deploy.sh"
+
+
+def test_long_path_is_unchanged_elsewhere(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert long_path("some/dir/") == "some/dir/"
+
+
+def test_long_path_on_windows(monkeypatch):
+    with monkeypatch.context() as m:
+        m.setattr(sys, "platform", "win32")
+        m.setattr(os.path, "abspath", ntpath.abspath)
+        results = [
+            long_path(path)
+            for path in (
+                "C:\\a\\b",
+                "C:\\a\\b/",
+                "C:/a/./b",
+                "\\\\server\\share\\x",
+                "\\\\?\\C:\\done",
+            )
+        ]
+    assert results == [
+        "\\\\?\\C:\\a\\b",
+        "\\\\?\\C:\\a\\b\\",  # a trailing separator ("into this directory") is kept
+        "\\\\?\\C:\\a\\b",
+        "\\\\?\\UNC\\server\\share\\x",
+        "\\\\?\\C:\\done",
+    ]
 
 
 def test_windows_posix_shell_is_found_next_to_git(tmp_path, monkeypatch):
@@ -199,6 +229,17 @@ def test_append_step_missing_source(tmp_path):
         _perform_append_step(
             ["missing.cf", "services/init.cf"], str(tmp_path), str(tmp_path), ""
         )
+
+
+def test_extract_on_windows(tmp_path, monkeypatch):
+    archive = str(tmp_path / "plain.tar.gz")
+    _tar(archive, {"x.txt": "x", "sub/y.txt": "y"})
+    destination = tmp_path / "dest"
+    destination.mkdir()
+    windows = types.SimpleNamespace(platform="win32")  # for _extract only
+    monkeypatch.setattr(internal_file_management, "sys", windows)
+    _extract(["tar", "-xzf", archive, "-C"], str(destination))
+    assert sorted(os.listdir(str(destination))) == ["sub", "x.txt"]
 
 
 def test_fetch_archive_moves_a_top_folder_up(tmp_path, monkeypatch):

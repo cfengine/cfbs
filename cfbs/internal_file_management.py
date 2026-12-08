@@ -11,6 +11,8 @@ and what is on the file system (in ~/.cache/cfengine and ./out).
 import os
 import re
 import shutil
+import sys
+import tempfile
 from typing import Optional
 
 from cfbs.git import ls_remote, treeish_exists
@@ -20,6 +22,7 @@ from cfbs.utils import (
     fetch_url,
     CFBSNetworkError,
     is_a_commit_hash,
+    long_path,
     mkdir,
     pad_right,
     rm,
@@ -232,6 +235,21 @@ def clone_url_repo(repo_url: str, reference: Optional[str] = None):
         )
 
 
+def _extract(command, content_dir):
+    """Runs the extraction `command` with `content_dir` appended. On Windows, tools can't enter
+    a directory deeper than 260 characters, so they extract into a temporary one, copied over.
+    """
+    if sys.platform != "win32":
+        run_program(command + [content_dir])
+        return
+    temporary = tempfile.mkdtemp()
+    try:
+        run_program(command + [temporary])
+        cp(temporary, content_dir)
+    finally:
+        shutil.rmtree(temporary, ignore_errors=True)
+
+
 def fetch_archive(
     url: str, checksum=None, directory=None, with_index=True, extract_to_directory=False
 ):
@@ -250,7 +268,7 @@ def fetch_archive(
 
     downloads = os.path.join(cfbs_dir(), "downloads")
 
-    archive_dir = os.path.join(downloads, archive_dirname)
+    archive_dir = long_path(os.path.join(downloads, archive_dirname))
     if not extract_to_directory or not os.path.exists(archive_dir):
         mkdir(archive_dir)
 
@@ -263,7 +281,7 @@ def fetch_archive(
     content_dir = os.path.join(downloads, archive_dir, archive_checksum)
     if extract_to_directory:
         assert directory is not None
-        content_dir = directory
+        content_dir = long_path(directory)
     index_path = os.path.join(content_dir, "cfbs.json")
     if with_index and os.path.exists(index_path):
         # available already
@@ -275,12 +293,12 @@ def fetch_archive(
     # TODO: use Python modules instead of CLI tools?
     if archive_type.startswith(_SUPPORTED_TAR_TYPES):
         if shutil.which("tar"):
-            run_program(["tar", "-xzf", archive_path, "-C", content_dir])
+            _extract(["tar", "-xzf", archive_path, "-C"], content_dir)
         else:
             raise CFBSExitError("Working with .tar archives requires the 'tar' utility")
     elif archive_type == (".zip"):
         if shutil.which("unzip"):
-            run_program(["unzip", archive_path, "-d", content_dir])
+            _extract(["unzip", archive_path, "-d"], content_dir)
         else:
             raise CFBSExitError(
                 "Working with .zip archives requires the 'unzip' utility"

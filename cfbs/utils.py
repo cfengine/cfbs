@@ -206,7 +206,23 @@ def touch(path: str):
     Path(path).touch()
 
 
+def long_path(path: str) -> str:
+    """On Windows, `path` as an "extended-length path", which lifts the 260-character
+    limit (MAX_PATH) on file paths. See
+    https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation
+    """
+    if sys.platform != "win32" or path.startswith("\\\\?\\"):
+        return path
+    # abspath drops a trailing separator, which means "into this directory" for cp
+    trailing = "\\" if path.endswith(("/", "\\")) else ""
+    path = os.path.abspath(path).rstrip("\\") + trailing
+    if path.startswith("\\\\"):  # \\server\share\...
+        return "\\\\?\\UNC\\" + path[2:]
+    return "\\\\?\\" + path
+
+
 def rm(path: str, missing_ok=False):
+    path = long_path(path)
     if not missing_ok:
         assert os.path.exists(path)
     if missing_ok and not os.path.exists(path):
@@ -219,6 +235,7 @@ def rm(path: str, missing_ok=False):
 
 
 def cp(src, dst):
+    src, dst = long_path(src), long_path(dst)
     if os.path.isfile(src):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copy2(src, dst)
