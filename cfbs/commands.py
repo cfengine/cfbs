@@ -88,6 +88,7 @@ from cfbs.utils import (
     cp,
     run_program,
     is_a_commit_hash,
+    GIT_CLONE_OPTIONS,
 )
 
 from cfbs.pretty import (
@@ -930,7 +931,7 @@ def _download_dependencies(config: CFBSConfig, redownload=False, ignore_versions
                         % (module["subdirectory"], name, url)
                         + "Please check cfbs.json for possible typos."
                     )
-                run_program(["git", "clone", "--", url, commit_dir])
+                run_program(["git", "clone", *GIT_CLONE_OPTIONS, "--", url, commit_dir])
                 run_program(["git", "checkout", commit], directory=commit_dir)
             else:
                 try:

@@ -153,6 +153,10 @@ def run_program(args: List[str], directory=None):
         raise CFBSExitError("Command failed - %s\n%s" % (" ".join(args), e))
 
 
+# Clones are module sources: keep their LF line endings (Git for Windows checks text files out with CRLF)
+GIT_CLONE_OPTIONS = ["--config", "core.autocrlf=false", "--config", "core.eol=lf"]
+
+
 def cli_tool_present(name: str):
     """Returns whether the CLI tool `name` exists on the system."""
     return shutil.which(name) is not None

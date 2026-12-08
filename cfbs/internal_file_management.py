@@ -26,6 +26,7 @@ from cfbs.utils import (
     run_program,
     strip_right,
     CFBSExitError,
+    GIT_CLONE_OPTIONS,
 )
 
 from cfbs.git import git_clean_reset
@@ -180,7 +181,9 @@ def _get_path_from_url(url):
 def _clone_and_checkout(url, path, treeish):
     # NOTE: If any of these shell (git) commands fail, we will exit
     if not os.path.exists(os.path.join(path, ".git")):
-        run_program(["git", "clone", "--no-checkout", "--", url, path])
+        run_program(
+            ["git", "clone", "--no-checkout", *GIT_CLONE_OPTIONS, "--", url, path]
+        )
     if not treeish_exists(treeish, path):
         raise CFBSExitError("%s not found in %s" % (treeish, url))
 

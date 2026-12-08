@@ -162,6 +162,19 @@ def test_clone_and_checkout(tmp_path):
         assert f.read() == "bundle agent x {}\n"
 
 
+@pytest.mark.skipif(not shutil.which("git"), reason="needs git")
+def test_clone_and_checkout_keeps_line_endings(tmp_path, monkeypatch):
+    source = str(tmp_path / "source")
+    files = {".gitattributes": "* text=auto\n", "policy.cf": "a\nb\n"}
+    commit = _git_repo(source, files)
+    # As on Windows: autocrlf=true by Git for Windows' config, and eol's default (native)
+    _write(str(tmp_path / "gitconfig"), "[core]\n\tautocrlf = true\n\teol = crlf\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    _clone_and_checkout(source, str(tmp_path / "clone"), commit)
+    with open(str(tmp_path / "clone" / "policy.cf"), "rb") as f:
+        assert f.read() == b"a\nb\n"
+
+
 def test_touch_creates_missing_directories(tmp_path):
     path = str(tmp_path / "a" / "b" / "c.txt")
     touch(path)
