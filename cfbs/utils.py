@@ -1,6 +1,7 @@
 import difflib
 import shutil
 import os
+import posixpath
 import re
 import sys
 import json
@@ -261,6 +262,11 @@ def strip_left(string: str, beginning) -> str:
     if not string.startswith(beginning):
         return string
     return string[len(beginning) :]
+
+
+def posix_path(path: str) -> str:
+    """`path` with "/" separators, as policy and def.json use whatever OS cfbs runs on."""
+    return posixpath.sep.join(path.split(os.sep))
 
 
 def strip_right_any(string: str, suffixes: Iterable[str]) -> str:

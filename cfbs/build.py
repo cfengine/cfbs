@@ -29,6 +29,7 @@ from cfbs.utils import (
     merge_json,
     mkdir,
     pad_right,
+    posix_path,
     read_json,
     rm,
     save_file,
@@ -246,10 +247,12 @@ def _perform_directory_step(args, source, destination, prefix):
 
 def _path_if_already_shipped(path, build_modules, destination):
     """If `path` is already inside a local module's directory that has its own
-    "directory" build step shipping it to masterfiles, return the on-host path
-    that step will produce. That step already copies the whole directory
-    during this same build, so the caller doesn't need to (and shouldn't)
-    copy the file itself - just point at where it will end up.
+    "directory" build step shipping it to masterfiles, return where that step
+    puts it on the hosts running the policy, as policy refers to it:
+    "$(sys.inputdir)/...", "/"-separated whatever OS cfbs runs on. That step
+    already copies the whole directory during this same build, so the caller
+    doesn't need to (and shouldn't) copy the file itself - just point at where
+    it will end up.
     """
     abs_path = os.path.abspath(path)
     for module in build_modules:
@@ -274,7 +277,7 @@ def _path_if_already_shipped(path, build_modules, destination):
             rel = os.path.relpath(abs_path, module_root)
             dst = "" if dst in (".", "./") else dst
             dest = os.path.join(destination, dst, rel)
-            return "$(sys.inputdir)/" + os.path.relpath(dest, destination)
+            return "$(sys.inputdir)/" + posix_path(os.path.relpath(dest, destination))
     return None
 
 
@@ -282,16 +285,17 @@ def _localize_file_inputs(name, input_data, destination, build_modules):
     """Copy files referenced by "file" type input responses into the built
     masterfiles, so they're actually part of what gets deployed instead of
     only existing in the project directory. Rewrites the responses in place
-    to the resulting on-host path.
+    to the resulting path on the hosts running the policy, as policy refers
+    to it: "$(sys.inputdir)/...", "/"-separated whatever OS cfbs runs on.
 
     If a response is already shipped by another module's own "directory"
     build step (e.g. the project author set one up manually), that step's
     destination is used instead of making a redundant copy.
 
     Returns the masterfiles-relative destination path of every file that was
-    localized, so callers can make sure those exact paths get synced by the
-    policy update mechanism even if their extension isn't one of the ones
-    normally recognized.
+    localized ("/"-separated too, as they go into def.json), so callers can
+    make sure those exact paths get synced by the policy update mechanism
+    even if their extension isn't one of the ones normally recognized.
     """
 
     module_dir_name = name[2:] if name.startswith("./") else name
@@ -331,7 +335,7 @@ def _localize_file_inputs(name, input_data, destination, build_modules):
                 "built masterfiles - refusing to copy it" % rel_path
             )
         cp(rel_path, dest)
-        dest_rel = os.path.relpath(dest, destination)
+        dest_rel = posix_path(os.path.relpath(dest, destination))
         localized_paths.append(dest_rel)
         return "$(sys.inputdir)/" + dest_rel
 
@@ -415,9 +419,8 @@ def _perform_input_step(args, name, destination, prefix, build_modules):
         # Rather than widening that extension-based matching for the whole
         # policy set, point at exactly these files, by their literal
         # relative path.
-        relative_paths = [path.replace(os.sep, "/") for path in localized_paths]
         extras = merge_json(
-            extras, {"vars": {"default:update_def.input_paths_extra": relative_paths}}
+            extras, {"vars": {"default:update_def.input_paths_extra": localized_paths}}
         )
     if original:
         log.debug("Original def.json: %s", pretty(original))
@@ -438,7 +441,7 @@ def _perform_policy_files_step(args, destination, prefix):
             files.append(file)
         elif file.endswith("/"):
             cf_files = find("out/masterfiles/" + file, extension=".cf")
-            files += (strip_left(f, "out/masterfiles/") for f in cf_files)
+            files += (posix_path(strip_left(f, "out/masterfiles/")) for f in cf_files)
         else:
             raise CFBSExitError(
                 "Unsupported filetype '%s' for build step 'policy_files': " % file
