@@ -107,15 +107,30 @@ def sh(cmd: str, directory=None):
     return _sh(cmd)
 
 
+def run_program(args: List[str], directory=None):
+    """Runs a program without a shell, so it works the same on every OS (Windows included)."""
+    if not shutil.which(args[0]):
+        raise CFBSExitError("Command not found - %s" % args[0])
+    try:
+        return subprocess.run(
+            args,
+            cwd=directory,
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+    except subprocess.CalledProcessError as e:
+        raise CFBSExitError(
+            "Command failed - %s\n%s"
+            % (" ".join(args), e.stdout.decode("utf-8", "replace"))
+        )
+    except OSError as e:
+        raise CFBSExitError("Command failed - %s\n%s" % (" ".join(args), e))
+
+
 def cli_tool_present(name: str):
     """Returns whether the CLI tool `name` exists on the system."""
-    try:
-        subprocess.check_call(
-            ["command -v " + name], stdout=subprocess.DEVNULL, shell=True
-        )
-        return True
-    except subprocess.CalledProcessError:
-        return False
+    return shutil.which(name) is not None
 
 
 def display_diff(path_A, path_B):

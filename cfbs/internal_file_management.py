@@ -23,6 +23,7 @@ from cfbs.utils import (
     mkdir,
     pad_right,
     rm,
+    run_program,
     sh,
     strip_right,
     CFBSExitError,
@@ -180,11 +181,11 @@ def _get_path_from_url(url):
 def _clone_and_checkout(url, path, treeish):
     # NOTE: If any of these shell (git) commands fail, we will exit
     if not os.path.exists(os.path.join(path, ".git")):
-        sh("git clone --no-checkout %s %s" % (url, path))
+        run_program(["git", "clone", "--no-checkout", "--", url, path])
     if not treeish_exists(treeish, path):
         raise CFBSExitError("%s not found in %s" % (treeish, url))
 
-    sh("git checkout " + treeish, directory=path)
+    run_program(["git", "checkout", treeish], directory=path)
 
 
 def clone_url_repo(repo_url: str, reference: Optional[str] = None):
@@ -272,12 +273,12 @@ def fetch_archive(
     # TODO: use Python modules instead of CLI tools?
     if archive_type.startswith(_SUPPORTED_TAR_TYPES):
         if shutil.which("tar"):
-            sh("cd %s; tar -xzf %s" % (content_dir, archive_path))
+            run_program(["tar", "-xzf", archive_path, "-C", content_dir])
         else:
             raise CFBSExitError("Working with .tar archives requires the 'tar' utility")
     elif archive_type == (".zip"):
         if shutil.which("unzip"):
-            sh("cd %s; unzip %s" % (content_dir, archive_path))
+            run_program(["unzip", archive_path, "-d", content_dir])
         else:
             raise CFBSExitError(
                 "Working with .zip archives requires the 'unzip' utility"

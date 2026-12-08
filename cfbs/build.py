@@ -32,6 +32,7 @@ from cfbs.utils import (
     posix_path,
     read_json,
     rm,
+    run_program,
     save_file,
     sh,
     strip_left,
@@ -613,7 +614,7 @@ def perform_build(config: CFBSConfig, diffs_filename=None) -> int:
     _warn_if_input_paths_extra_unsupported("out/masterfiles", config["build"])
     print("")
     print("Generating tarball...")
-    sh("( cd out/ && tar -czf masterfiles.tgz masterfiles )")
+    run_program(["tar", "-czf", "masterfiles.tgz", "masterfiles"], directory="out")
     print("\nBuild complete, ready to deploy 🐿")
     print(" -> Directory: out/masterfiles")
     print(" -> Tarball:   out/masterfiles.tgz")
