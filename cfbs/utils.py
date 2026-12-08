@@ -124,7 +124,9 @@ def _sh(cmd: str):
             stderr=subprocess.STDOUT,
         )
     except subprocess.CalledProcessError as e:
-        raise CFBSExitError("Command failed - %s\n%s" % (cmd, e.stdout.decode("utf-8")))
+        raise CFBSExitError(
+            "Command failed - %s\n%s" % (cmd, e.stdout.decode("utf-8", "replace"))
+        )
 
 
 def sh(cmd: str, directory=None):

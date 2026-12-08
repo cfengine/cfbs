@@ -156,6 +156,11 @@ def test_sh_on_windows_without_a_posix_shell(monkeypatch):
             sh("echo hi")
 
 
+def test_sh_failure_with_undecodable_output():
+    with pytest.raises(CFBSExitError, match="Command failed"):
+        sh("printf '\\377'; exit 3")
+
+
 def test_run_program(tmp_path):
     result = run_program(
         [sys.executable, "-c", "import os; print(os.getcwd())"],
