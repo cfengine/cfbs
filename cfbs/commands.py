@@ -945,9 +945,8 @@ def _download_dependencies(config: CFBSConfig, redownload=False, ignore_versions
                     raise CFBSExitError(
                         "Cannot verify checksum of the '%s' module" % name
                     )
-                module_archive_url = os.path.join(
-                    _MODULES_URL, name, commit + ".tar.gz"
-                )
+                # A URL, so "/" on every OS (os.path.join gives "\" on Windows)
+                module_archive_url = "%s/%s/%s.tar.gz" % (_MODULES_URL, name, commit)
                 fetch_archive(
                     module_archive_url, checksum, directory=commit_dir, with_index=False
                 )
