@@ -213,11 +213,14 @@ def _perform_append_step(args, source, destination, prefix):
     if dst in [".", "./"]:
         dst = ""
     print("%s append '%s' 'masterfiles/%s'" % (prefix, src, dst))
+    if not os.path.isfile(os.path.join(source, src)):
+        raise CFBSExitError("'%s' is not a file" % src)
     src, dst = os.path.join(source, src), os.path.join(destination, dst)
     if not os.path.exists(dst):
         touch(dst)
     assert os.path.isfile(dst)
-    sh("cat '%s' >> '%s'" % (src, dst))
+    with open(src, "rb") as src_file, open(dst, "ab") as dst_file:
+        shutil.copyfileobj(src_file, dst_file)
 
 
 def _perform_directory_step(args, source, destination, prefix):

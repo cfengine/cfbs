@@ -174,7 +174,7 @@ def touch(path: str):
         above = os.path.dirname(path)
         if not os.path.exists(above):
             mkdir(above)
-    sh("touch %s" % path)
+    Path(path).touch()
 
 
 def rm(path: str, missing_ok=False):

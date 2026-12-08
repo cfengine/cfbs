@@ -1,6 +1,6 @@
 """Business logic related to downloading, copying, extracting files
 
-The functions here use git clone, rsync, tar, etc. to make the necessary
+The functions here use git clone, tar, etc. to make the necessary
 file system changes for cfbs add / cfbs download / cfbs build to work.
 
 The functions here are quite "contained", they don't rely on the
@@ -24,7 +24,6 @@ from cfbs.utils import (
     pad_right,
     rm,
     run_program,
-    sh,
     strip_right,
     CFBSExitError,
 )
@@ -301,9 +300,12 @@ def fetch_archive(
         and os.path.exists(os.path.join(content_root_items[0], "cfbs.json"))
     ):
         # the archive contains a top-level folder, let's just move things one
-        # level up from inside it
-        sh("mv %s %s" % (os.path.join(content_root_items[0], "*"), content_dir))
-        shutil.rmtree(content_root_items[0])
+        # level up from inside it (skipping hidden files)
+        top_folder = content_root_items[0]
+        for item in os.listdir(top_folder):
+            if not item.startswith("."):
+                shutil.move(os.path.join(top_folder, item), content_dir)
+        shutil.rmtree(top_folder)
 
     if with_index:
         if os.path.exists(index_path):
@@ -316,7 +318,10 @@ def fetch_archive(
         if not extract_to_directory and directory is not None:
             directory = directory.rstrip("/")
             mkdir(os.path.dirname(directory))
-            sh("rsync -a %s/ %s/" % (content_dir, directory))
-            rm(content_dir)
+            if os.path.exists(directory):
+                cp(content_dir, directory)
+                rm(content_dir)
+            else:
+                shutil.move(content_dir, directory)
             return (directory, archive_checksum)
         return (content_dir, archive_checksum)

@@ -4,23 +4,47 @@ Where a test needs Windows, it fakes sys.platform, or Windows' path rules: os.pa
 ntpath on Windows and posixpath elsewhere, so ntpath, imported directly, has them on any OS.
 """
 
+import io
 import ntpath
 import os
 import shutil
 import subprocess
 import sys
+import tarfile
+import zipfile
 
 import pytest
 
-from cfbs.build import _localize_file_inputs
-from cfbs.internal_file_management import _clone_and_checkout
-from cfbs.utils import CFBSExitError, cli_tool_present, run_program
+import cfbs.internal_file_management as internal_file_management
+from cfbs.build import _localize_file_inputs, _perform_append_step
+from cfbs.internal_file_management import _clone_and_checkout, fetch_archive
+from cfbs.utils import CFBSExitError, cli_tool_present, file_sha256, run_program, touch
 
 
 def _write(path, text=""):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
         f.write(text)
+
+
+def _tar(path, files):
+    with tarfile.open(path, "w:gz") as tar:
+        for name, text in files.items():
+            data = text.encode()
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+
+
+def _serve(monkeypatch, tmp_path, archive):
+    """fetch_archive downloads `archive` (a local file) whatever the URL."""
+
+    def fake_fetch_url(url, target, checksum=None):
+        shutil.copyfile(archive, target)
+        return file_sha256(target)
+
+    monkeypatch.setenv("CFBS_GLOBAL_DIR", str(tmp_path / "global"))
+    monkeypatch.setattr(internal_file_management, "fetch_url", fake_fetch_url)
 
 
 def _git_repo(path, files):
@@ -94,3 +118,87 @@ def test_clone_and_checkout(tmp_path):
     _clone_and_checkout(source, clone, commit)
     with open(os.path.join(clone, "policy.cf")) as f:
         assert f.read() == "bundle agent x {}\n"
+
+
+def test_touch_creates_missing_directories(tmp_path):
+    path = str(tmp_path / "a" / "b" / "c.txt")
+    touch(path)
+    assert os.path.isfile(path)
+
+
+def test_append_step(tmp_path):
+    _write(str(tmp_path / "src" / "enable.cf"), "appended\n")
+    _write(str(tmp_path / "dst" / "services" / "init.cf"), "original\n")
+    _perform_append_step(
+        ["enable.cf", "services/init.cf"],
+        str(tmp_path / "src"),
+        str(tmp_path / "dst"),
+        "",
+    )
+    with open(str(tmp_path / "dst" / "services" / "init.cf")) as f:
+        assert f.read() == "original\nappended\n"
+
+
+def test_append_step_missing_source(tmp_path):
+    with pytest.raises(CFBSExitError, match="is not a file"):
+        _perform_append_step(
+            ["missing.cf", "services/init.cf"], str(tmp_path), str(tmp_path), ""
+        )
+
+
+def test_fetch_archive_moves_a_top_folder_up(tmp_path, monkeypatch):
+    archive = str(tmp_path / "module.tar.gz")
+    _tar(
+        archive,
+        {
+            "top/cfbs.json": "{}",
+            "top/a.txt": "a",
+            "top/sub/b.txt": "b",
+            "top/.hidden": "h",
+        },
+    )
+    _serve(monkeypatch, tmp_path, archive)
+    index_path, _ = fetch_archive("https://example.com/modules/module.tar.gz")
+    content = os.path.dirname(index_path)
+    # as `mv top/* .` did: hidden files are not moved, and the top folder is removed
+    assert sorted(os.listdir(content)) == ["a.txt", "cfbs.json", "sub"]
+    assert os.path.isfile(os.path.join(content, "sub", "b.txt"))
+
+
+def test_fetch_archive_into_a_new_directory(tmp_path, monkeypatch):
+    archive = str(tmp_path / "plain.tar.gz")
+    _tar(archive, {"x.txt": "x", "sub/y.txt": "y"})
+    _serve(monkeypatch, tmp_path, archive)
+    directory, _ = fetch_archive(
+        "https://example.com/modules/plain.tar.gz",
+        directory=str(tmp_path / "new"),
+        with_index=False,
+    )
+    assert sorted(os.listdir(directory)) == ["sub", "x.txt"]
+
+
+def test_fetch_archive_merges_into_an_existing_directory(tmp_path, monkeypatch):
+    archive = str(tmp_path / "plain.tar.gz")
+    _tar(archive, {"x.txt": "x", "sub/y.txt": "y"})
+    _serve(monkeypatch, tmp_path, archive)
+    _write(str(tmp_path / "existing" / "kept.txt"))
+    directory, _ = fetch_archive(
+        "https://example.com/modules/plain.tar.gz",
+        directory=str(tmp_path / "existing"),
+        with_index=False,
+    )
+    assert sorted(os.listdir(directory)) == ["kept.txt", "sub", "x.txt"]
+
+
+@pytest.mark.skipif(not shutil.which("unzip"), reason="needs unzip")
+def test_fetch_archive_zip(tmp_path, monkeypatch):
+    archive = str(tmp_path / "plain.zip")
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("x.txt", "x")
+    _serve(monkeypatch, tmp_path, archive)
+    directory, _ = fetch_archive(
+        "https://example.com/modules/plain.zip",
+        directory=str(tmp_path / "new"),
+        with_index=False,
+    )
+    assert os.listdir(directory) == ["x.txt"]
