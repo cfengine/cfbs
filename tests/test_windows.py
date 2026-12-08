@@ -5,6 +5,7 @@ ntpath on Windows and posixpath elsewhere, so ntpath, imported directly, has the
 """
 
 import io
+import json
 import ntpath
 import os
 import shutil
@@ -214,6 +215,32 @@ def test_touch_creates_missing_directories(tmp_path):
     path = str(tmp_path / "a" / "b" / "c.txt")
     touch(path)
     assert os.path.isfile(path)
+
+
+@pytest.mark.skipif(sys.version_info < (3, 7), reason="needs TextIOWrapper.reconfigure")
+@pytest.mark.skipif(not shutil.which("tar"), reason="needs tar")
+def test_build_with_a_stdout_that_cant_encode_emoji(tmp_path):
+    _write(str(tmp_path / "policy.cf"), "bundle agent x {}\n")
+    module = {
+        "name": "./policy.cf",
+        "description": "Local policy",
+        "added_by": "cfbs add",
+        "steps": ["copy ./policy.cf services/cfbs/policy.cf"],
+    }
+    project = {"name": "x", "type": "policy-set", "description": "x", "build": [module]}
+    _write(str(tmp_path / "cfbs.json"), json.dumps(project))
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    # cp1252, as Windows encodes redirected output, has no 🐿 for "ready to deploy 🐿"
+    env = dict(os.environ, PYTHONIOENCODING="cp1252", PYTHONPATH=root)
+    result = subprocess.run(
+        [sys.executable, "-m", "cfbs", "build"],
+        cwd=str(tmp_path),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert result.returncode == 0, result.stderr.decode()
+    assert b"ready to deploy \\U0001f43f" in result.stdout
 
 
 def test_append_step(tmp_path):

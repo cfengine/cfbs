@@ -4,10 +4,12 @@
 __copyright__ = ["Northern.tech AS"]
 
 import contextlib
+import io
 import logging as log
 import os
 import traceback
 import pathlib
+import sys
 
 from cfbs.git import CFBSGitError
 from cfbs.validate import validate_index_string
@@ -53,6 +55,15 @@ def does_log_info(level):
     return level == "info" or level == "debug"
 
 
+def _escape_unencodable_output():
+    """Makes stdout print what it can't encode as escapes (🐿 as \\U0001f43f), as stderr
+    does, instead of crashing. Windows encodes redirected output in its ANSI code page
+    (e.g. cp1252), which has no emoji.
+    """
+    if sys.version_info >= (3, 7) and isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="backslashreplace")
+
+
 def _main() -> int:
     """Actual body of main function.
 
@@ -63,6 +74,7 @@ def _main() -> int:
 
     This function is wrapped by main() which catches exceptions.
     """
+    _escape_unencodable_output()
     migrate_config_paths()
     args = get_args()
     init_logging(args.loglevel)
