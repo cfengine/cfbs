@@ -713,6 +713,13 @@ def update_command(to_update):
             log.warning("Module '%s' not in build. Skipping its update." % update.name)
             continue
         if "url" in old_module:
+            if old_module["url"].endswith(SUPPORTED_ARCHIVES):
+                log.warning(
+                    "Module '%s' was added from an archive URL, which can't be updated. "
+                    % old_module["name"]
+                    + "Skipping its update."
+                )
+                continue
             branch = old_module.get("branch")
             path, commit = clone_url_repo(old_module["url"], branch)
             remote_config = CFBSJson(

@@ -112,6 +112,7 @@ run_test tests/shell/065_remove_input_w_files.sh
 run_test tests/shell/066_add_url_errors.sh
 run_test tests/shell/067_remove_by_url.sh
 run_test tests/shell/068_add_ssh_url.sh
+run_test tests/shell/069_update_archive_url.sh
 
 # Summary
 _suite_end=$(date +%s)
