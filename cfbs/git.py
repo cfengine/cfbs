@@ -27,23 +27,61 @@ def git_exists():
     return cli_tool_present("git")
 
 
+def ls_remote_refs(remote, branch):
+    """Returns the refs on a given remote which `find_ref()` may pick for a given branch
+    (or tag, full ref name or `HEAD`), mapped to the hashes they point to.
+    Returns `None` in case of error (e.g. the remote can't be accessed).
+
+    :param remote: the remote to list
+    :param branch: the branch on the remote
+    """
+    # git ls-remote only takes `--` since git 2.8, so don't let git take the remote for
+    # an option (URLs can't start with `-`). The arguments after it are all patterns.
+    if remote.startswith("-"):
+        return None
+    # These patterns match refs ending in `/<branch>`, e.g. `refs/heads/a/main` for
+    # `main`, and `^{}` the commits annotated tags point to:
+    patterns = [branch, branch + "^{}"]
+    try:
+        output = check_output(["git", "ls-remote", remote] + patterns).decode()
+    except:
+        return None
+    refs = {}
+    for line in output.splitlines():
+        commit, _, ref = line.partition("\t")
+        refs[ref] = commit
+    return refs
+
+
+def find_ref(refs, branch):
+    """Returns the hash of the commit that a given branch (or tag, full ref name or
+    `HEAD`) is pointing to in `refs` (from `ls_remote_refs()`), or `None` if not found.
+    """
+    # Exact matches only (not e.g. `refs/heads/a/main` for `main`): a full ref name (or `HEAD`, which a tag named
+    # `HEAD` mustn't replace) first, then a branch, then a tag. For (annotated) tags,
+    # the commit they point to (`^{}`) rather than the tag object:
+    for ref in (
+        branch + "^{}",
+        branch,
+        "refs/heads/" + branch,
+        "refs/tags/" + branch + "^{}",
+        "refs/tags/" + branch,
+    ):
+        if ref in refs:
+            return refs[ref]
+    return None
+
+
 def ls_remote(remote, branch):
-    """Returns the hash of the commit that the current HEAD of a given branch
-    on a given remote is pointing to.
+    """Returns the hash of the commit that a given branch (or tag, full ref name or
+    `HEAD`) on a given remote is pointing to.
     Returns `None` in case of error (e.g. the branch does not exist).
 
     :param remote: the remote to list
     :param branch: the branch on the remote
     """
-    try:
-        return (
-            check_output(["git", "ls-remote", remote, branch])
-            .decode()
-            .strip()
-            .split()[0]
-        )
-    except:
-        return None
+    refs = ls_remote_refs(remote, branch)
+    return None if refs is None else find_ref(refs, branch)
 
 
 def is_git_repo(path=None):
