@@ -1,6 +1,6 @@
 """Business logic related to downloading, copying, extracting files
 
-The functions here use git clone, rsync, tar, etc. to make the necessary
+The functions here use git clone, tar, etc. to make the necessary
 file system changes for cfbs add / cfbs download / cfbs build to work.
 
 The functions here are quite "contained", they don't rely on the
@@ -11,6 +11,8 @@ and what is on the file system (in ~/.cache/cfengine and ./out).
 import os
 import re
 import shutil
+import sys
+import tempfile
 from typing import Optional
 
 from cfbs.git import ls_remote, treeish_exists
@@ -20,12 +22,14 @@ from cfbs.utils import (
     fetch_url,
     CFBSNetworkError,
     is_a_commit_hash,
+    long_path,
     mkdir,
     pad_right,
     rm,
-    sh,
+    run_program,
     strip_right,
     CFBSExitError,
+    GIT_CLONE_OPTIONS,
 )
 
 from cfbs.git import git_clean_reset
@@ -180,11 +184,13 @@ def _get_path_from_url(url):
 def _clone_and_checkout(url, path, treeish):
     # NOTE: If any of these shell (git) commands fail, we will exit
     if not os.path.exists(os.path.join(path, ".git")):
-        sh("git clone --no-checkout %s %s" % (url, path))
+        run_program(
+            ["git", "clone", "--no-checkout", *GIT_CLONE_OPTIONS, "--", url, path]
+        )
     if not treeish_exists(treeish, path):
         raise CFBSExitError("%s not found in %s" % (treeish, url))
 
-    sh("git checkout " + treeish, directory=path)
+    run_program(["git", "checkout", treeish], directory=path)
 
 
 def clone_url_repo(repo_url: str, reference: Optional[str] = None):
@@ -229,6 +235,21 @@ def clone_url_repo(repo_url: str, reference: Optional[str] = None):
         )
 
 
+def _extract(command, content_dir):
+    """Runs the extraction `command` with `content_dir` appended. On Windows, tools can't enter
+    a directory deeper than 260 characters, so they extract into a temporary one, copied over.
+    """
+    if sys.platform != "win32":
+        run_program(command + [content_dir])
+        return
+    temporary = tempfile.mkdtemp()
+    try:
+        run_program(command + [temporary])
+        cp(temporary, content_dir)
+    finally:
+        shutil.rmtree(temporary, ignore_errors=True)
+
+
 def fetch_archive(
     url: str, checksum=None, directory=None, with_index=True, extract_to_directory=False
 ):
@@ -247,7 +268,7 @@ def fetch_archive(
 
     downloads = os.path.join(cfbs_dir(), "downloads")
 
-    archive_dir = os.path.join(downloads, archive_dirname)
+    archive_dir = long_path(os.path.join(downloads, archive_dirname))
     if not extract_to_directory or not os.path.exists(archive_dir):
         mkdir(archive_dir)
 
@@ -260,7 +281,7 @@ def fetch_archive(
     content_dir = os.path.join(downloads, archive_dir, archive_checksum)
     if extract_to_directory:
         assert directory is not None
-        content_dir = directory
+        content_dir = long_path(directory)
     index_path = os.path.join(content_dir, "cfbs.json")
     if with_index and os.path.exists(index_path):
         # available already
@@ -272,12 +293,12 @@ def fetch_archive(
     # TODO: use Python modules instead of CLI tools?
     if archive_type.startswith(_SUPPORTED_TAR_TYPES):
         if shutil.which("tar"):
-            sh("cd %s; tar -xzf %s" % (content_dir, archive_path))
+            _extract(["tar", "-xzf", archive_path, "-C"], content_dir)
         else:
             raise CFBSExitError("Working with .tar archives requires the 'tar' utility")
     elif archive_type == (".zip"):
         if shutil.which("unzip"):
-            sh("cd %s; unzip %s" % (content_dir, archive_path))
+            _extract(["unzip", archive_path, "-d"], content_dir)
         else:
             raise CFBSExitError(
                 "Working with .zip archives requires the 'unzip' utility"
@@ -300,9 +321,12 @@ def fetch_archive(
         and os.path.exists(os.path.join(content_root_items[0], "cfbs.json"))
     ):
         # the archive contains a top-level folder, let's just move things one
-        # level up from inside it
-        sh("mv %s %s" % (os.path.join(content_root_items[0], "*"), content_dir))
-        shutil.rmtree(content_root_items[0])
+        # level up from inside it (skipping hidden files)
+        top_folder = content_root_items[0]
+        for item in os.listdir(top_folder):
+            if not item.startswith("."):
+                shutil.move(os.path.join(top_folder, item), content_dir)
+        shutil.rmtree(top_folder)
 
     if with_index:
         if os.path.exists(index_path):
@@ -315,7 +339,10 @@ def fetch_archive(
         if not extract_to_directory and directory is not None:
             directory = directory.rstrip("/")
             mkdir(os.path.dirname(directory))
-            sh("rsync -a %s/ %s/" % (content_dir, directory))
-            rm(content_dir)
+            if os.path.exists(directory):
+                cp(content_dir, directory)
+                rm(content_dir)
+            else:
+                shutil.move(content_dir, directory)
             return (directory, archive_checksum)
         return (content_dir, archive_checksum)

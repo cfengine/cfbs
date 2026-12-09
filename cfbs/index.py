@@ -17,7 +17,7 @@ _VERSION_INDEX = (
 
 
 def _local_module_data_cf_file(module_name: str):
-    dst = os.path.join("services", "cfbs", module_name[2:])
+    dst = "services/cfbs/" + module_name[2:]
     return {
         "description": "Local policy file added using cfbs command line",
         "tags": ["local"],
@@ -40,7 +40,7 @@ def _local_module_data_subdir(
 ):
     assert module_name.startswith("./")
     assert module_name.endswith(("/", "/."))
-    dst = os.path.join("services", "cfbs", module_name[2:])
+    dst = "services/cfbs/" + module_name[2:]
     if explicit_build_steps is None:
         build_steps = ["directory ./ {}".format(dst)]
     else:
@@ -65,7 +65,7 @@ def _absolute_module_data(module_name: str, version: Optional[str]):
     else:
         commit_hash = ""
 
-    dst = os.path.join("services", "cfbs", module_name[1:])
+    dst = "services/cfbs/" + module_name[1:]
     build_steps = ["directory ./ {}".format(dst)]
     return {
         "description": "Module added via absolute path to a Git repository directory",
