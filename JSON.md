@@ -471,6 +471,28 @@ cfbs init && cfbs add https://github.com/cfengine/some-repo
 }
 ```
 
+Besides HTTPS, repositories can also be added using SSH (or `git://`) URLs.
+Both the `ssh://` form and the shorter `user@host:path` form used by `git clone` are supported (the `user@` part is required in this form):
+
+```
+cfbs add ssh://git@github.com/cfengine/some-repo.git
+cfbs add git@github.com:cfengine/some-repo.git
+```
+
+By default, the repository's default branch is used.
+To use a specific commit or branch, append `@<commit or branch>` to the URL:
+
+```
+cfbs add git@github.com:cfengine/some-repo.git@be3bc015f6a19e945bb7a9fa0ed78c97e2cecf61
+cfbs add https://github.com/cfengine/some-repo@3.21.x
+```
+
+A commit must be given as the full commit hash; anything else is treated as a branch name.
+When a branch is specified, it is stored in the `branch` field, and `cfbs update` will update the module to the latest commit on that branch.
+
+The URL is stored in `cfbs.json` as given, so anyone building the project (including CI) needs access to the repository using that URL, e.g. SSH access to the host.
+Archives (`.zip`, `.tar.gz`, `.tgz`) can only be added using HTTPS URLs.
+
 ## Modules with input
 
 Some modules allow for users to add module input by responding to questions expressed under the `"input"` attribute in `cfbs.json`.

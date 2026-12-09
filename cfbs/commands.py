@@ -113,7 +113,7 @@ from cfbs.validate import (
 from cfbs.internal_file_management import (
     absolute_module_copy,
     clone_url_repo,
-    SUPPORTED_URI_SCHEMES,
+    is_supported_url,
     fetch_archive,
     get_download_path,
     local_module_copy,
@@ -482,7 +482,7 @@ def remove_command(to_remove: List[str]):
     )
 
     for name in to_remove:
-        if name.startswith(SUPPORTED_URI_SCHEMES):
+        if is_supported_url(name):
             matches = _get_modules_by_url(name)
             if not matches:
                 raise CFBSExitError("Could not find module with URL '%s'" % name)

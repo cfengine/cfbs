@@ -16,15 +16,14 @@ import logging as log
 from typing import Optional
 
 from cfbs.index import Index
+from cfbs.internal_file_management import SUPPORTED_ARCHIVES, split_url_reference
 from cfbs.pretty import pretty, TOP_LEVEL_KEYS, MODULE_KEYS
 from cfbs.utils import CFBSValidationError, read_json, CFBSExitError
 
 
 def _construct_provided_module(name, data, url, commit, branch, added_by):
-    # At this point the @commit part should be removed from url so:
-    # either url should not have an @,
-    # or the @ should be for user@host.something
-    assert "@" not in url or url.rindex(".") > url.rindex("@")
+    # At this point the @commit part should be removed from (non-archive) URLs:
+    assert url.endswith(SUPPORTED_ARCHIVES) or split_url_reference(url)[1] is None
 
     module = OrderedDict()
     module["name"] = name
