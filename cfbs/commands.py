@@ -86,9 +86,7 @@ from cfbs.utils import (
     write_json,
     rm,
     cp,
-    run_program,
     is_a_commit_hash,
-    GIT_CLONE_OPTIONS,
 )
 
 from cfbs.pretty import (
@@ -112,6 +110,7 @@ from cfbs.validate import (
 )
 from cfbs.internal_file_management import (
     absolute_module_copy,
+    clone_and_checkout,
     clone_url_repo,
     get_path_from_url,
     is_supported_url,
@@ -948,8 +947,7 @@ def _download_dependencies(config: CFBSConfig, redownload=False, ignore_versions
                         % (module["subdirectory"], name, url)
                         + "Please check cfbs.json for possible typos."
                     )
-                run_program(["git", "clone", *GIT_CLONE_OPTIONS, "--", url, commit_dir])
-                run_program(["git", "checkout", commit], directory=commit_dir)
+                clone_and_checkout(url, commit_dir, commit)
             else:
                 try:
                     versions = get_json(_VERSION_INDEX)

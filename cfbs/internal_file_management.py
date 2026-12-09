@@ -251,11 +251,20 @@ def _cache_dir(url: str) -> str:
     return os.path.join(cfbs_dir(), "downloads", *path.split(posixpath.sep))
 
 
-def _clone_and_checkout(url, path, treeish):
-    # NOTE: If any of these shell (git) commands fail, we will exit
+def clone_and_checkout(url, path, treeish):
+    """Clones the repository at `url` into `path` and checks out `treeish`.
+
+    git is run from the (empty or cache) parent directory of `path`, not the current
+    directory, so that a URL like `user@host:path` can't refer to a local directory
+    of that name, which git would clone instead.
+    """
+    # NOTE: If any of these git commands fail, we will exit
     if not os.path.exists(os.path.join(path, ".git")):
+        parent = os.path.dirname(os.path.abspath(path))
+        os.makedirs(parent, exist_ok=True)
         run_program(
-            ["git", "clone", "--no-checkout", *GIT_CLONE_OPTIONS, "--", url, path]
+            ["git", "clone", "--no-checkout", *GIT_CLONE_OPTIONS, "--", url, path],
+            directory=parent,
         )
     if not treeish_exists(treeish, path):
         raise CFBSExitError("%s not found in %s" % (treeish, url))
@@ -303,7 +312,7 @@ def clone_url_repo(repo_url: str, reference: Optional[str] = None):
             )
 
     commit_path = os.path.join(repo_dir, commit)
-    _clone_and_checkout(repo_url, commit_path, commit)
+    clone_and_checkout(repo_url, commit_path, commit)
 
     json_path = os.path.join(commit_path, "cfbs.json")
     if os.path.exists(json_path):

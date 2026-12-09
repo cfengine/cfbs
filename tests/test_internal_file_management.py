@@ -9,6 +9,7 @@ import pytest
 from cfbs.cfbs_json import _construct_provided_module
 import cfbs.internal_file_management
 from cfbs.internal_file_management import (
+    clone_and_checkout,
     clone_url_repo,
     fetch_archive,
     get_path_from_url,
@@ -182,6 +183,20 @@ def _git_repo(path):
     )
 
 
+def test_clone_ignores_local_directory_named_like_the_url(monkeypatch, tmp_path):
+    # A directory named like an scp-like URL, e.g. shipped in a project's repo,
+    # must not be cloned instead of the remote repository:
+    monkeypatch.chdir(str(tmp_path))
+    monkeypatch.setenv("GIT_SSH_COMMAND", "false")  # no network access
+    commit = _git_repo(str(tmp_path / "git@example.com:repo"))
+    os.makedirs(str(tmp_path / "cache"))
+    with pytest.raises(CFBSExitError):
+        clone_and_checkout(
+            "git@example.com:repo", str(tmp_path / "cache" / commit), commit
+        )
+    assert not os.path.exists(str(tmp_path / "cache" / commit / ".git"))
+
+
 def test_fetch_archive_paths_are_contained(monkeypatch, tmp_path):
     monkeypatch.chdir(str(tmp_path))
     monkeypatch.setenv("CFBS_GLOBAL_DIR", str(tmp_path / "cfbs"))
@@ -250,6 +265,17 @@ def test_fetch_archive_extracts_to_download_path(monkeypatch, tmp_path):
         assert os.path.dirname(index_path) == get_download_path(
             {"url": url, "commit": checksum}
         )
+
+
+def test_clone_does_not_take_url_for_option(tmp_path):
+    # URLs from cfbs.json are cloned in `cfbs build` without validating them:
+    commit = _git_repo(str(tmp_path / "src"))
+    bare = str(tmp_path / "cache" / "bare.git")
+    subprocess.check_call(["git", "clone", "-q", "--bare", str(tmp_path / "src"), bare])
+    marker = str(tmp_path / "pwned")
+    with pytest.raises(CFBSExitError):
+        clone_and_checkout("--upload-pack=touch %s;false" % marker, bare, commit)
+    assert not os.path.exists(marker)
 
 
 def test_clone_url_repo_inaccessible(monkeypatch, tmp_path):
