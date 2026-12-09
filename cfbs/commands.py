@@ -113,7 +113,9 @@ from cfbs.validate import (
 from cfbs.internal_file_management import (
     absolute_module_copy,
     clone_url_repo,
+    get_path_from_url,
     is_supported_url,
+    split_url_reference,
     fetch_archive,
     get_download_path,
     local_module_copy,
@@ -455,12 +457,27 @@ def remove_command(to_remove: List[str]):
                 return module
         return None
 
-    def _get_modules_by_url(name) -> list:
-        r = []
-        for module in modules:
-            if "url" in module and module["url"] == name:
-                r.append(module)
-        return r
+    def _repo_path(url):
+        try:
+            return get_path_from_url(url)
+        except CFBSExitError:
+            return None
+
+    def _get_modules_by_url(url) -> list:
+        # Match the same repository regardless of scheme, user and `.git`, e.g.
+        # `git@github.com:org/repo.git` matches `https://github.com/org/repo`,
+        # and if `@<commit or branch>` is given, only the module(s) using it:
+        reference = None
+        if not url.endswith(SUPPORTED_ARCHIVES):
+            url, reference = split_url_reference(url)
+        repo = _repo_path(url)
+        return [
+            m
+            for m in modules
+            if "url" in m
+            and (m["url"] == url or (repo and _repo_path(m["url"]) == repo))
+            and reference in (None, m.get("branch"), m.get("commit"))
+        ]
 
     modules_to_remove = set()
 

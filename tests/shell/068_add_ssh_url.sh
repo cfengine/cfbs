@@ -36,7 +36,7 @@ rm -rf out "$CFBS_GLOBAL_DIR"
 cfbs build
 grep hello out/masterfiles/services/hello.cf
 
-cfbs --non-interactive remove "git@localhost:$REPO"
+cfbs --non-interactive remove "ssh://git@localhost${REPO%.git}"
 if grep '"name": "hello"' cfbs.json; then exit 1; fi
 
 ! ( cfbs --non-interactive add "git@localhost:$PWD/ssh-test/nonexistent.git" > output.log 2>&1 )
