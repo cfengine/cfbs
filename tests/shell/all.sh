@@ -109,6 +109,10 @@ run_test tests/shell/062_input_file_in_list_with_keys.sh
 run_test tests/shell/063_input_string_multiline_in_list.sh
 run_test tests/shell/064_input_file_check_mpf.sh
 run_test tests/shell/065_remove_input_w_files.sh
+run_test tests/shell/066_add_url_errors.sh
+run_test tests/shell/067_remove_by_url.sh
+run_test tests/shell/068_add_ssh_url.sh
+run_test tests/shell/069_update_archive_url.sh
 
 # Summary
 _suite_end=$(date +%s)

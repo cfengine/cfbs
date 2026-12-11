@@ -9,13 +9,14 @@ and what is on the file system (in ~/.cache/cfengine and ./out).
 """
 
 import os
+import posixpath
 import re
 import shutil
 import sys
 import tempfile
 from typing import Optional
 
-from cfbs.git import ls_remote, treeish_exists
+from cfbs.git import find_ref, ls_remote_refs, treeish_exists
 from cfbs.utils import (
     cfbs_dir,
     cp,
@@ -29,6 +30,7 @@ from cfbs.utils import (
     run_program,
     strip_right,
     CFBSExitError,
+    CFBSUserError,
     GIT_CLONE_OPTIONS,
 )
 
@@ -37,6 +39,73 @@ from cfbs.git import git_clean_reset
 _SUPPORTED_TAR_TYPES = (".tar.gz", ".tgz")
 SUPPORTED_ARCHIVES = (".zip",) + _SUPPORTED_TAR_TYPES
 SUPPORTED_URI_SCHEMES = ("https://", "ssh://", "git://")
+
+# In both URL regexes below, group 1 is the part identifying the server (the location).
+
+# The "scp-like" SSH syntax understood by git, e.g. `git@github.com:org/repo.git`.
+# The `user@` part is required, so that this can't be confused with module names
+# (`NAME@VERSION` never contains a `:`).
+_SCP_LIKE_URL_RE = re.compile(
+    r"""
+    (                               # location, e.g. `git@github.com:`
+        (?!-)                       # not starting with `-`, which git takes for an option
+        [^@/\\:\s]+ @                # user
+        (?: \[ [^\]/\s]+ \]          # host: bracketed IPv6 address,
+          | [^@/\\:\s\[\]]+ )        #       or name / IPv4 address
+        :
+    )
+    \S+ \Z                          # path
+    """,
+    re.VERBOSE,
+)
+# `scheme://[user@]host[:port]`, followed by the path. The location ends where the
+# program reading the URL ends it, so that the cache path has the host actually
+# connected to: curl (for http(s), ftp(s)) also ends it at `?` or `#`, git (for ssh)
+# only at `/`.
+_SCHEME_URL_RE = re.compile(
+    r"((?:(?:https?|ftps?)://[^/?#]*|[A-Za-z][\w+.-]*://[^/]*))", re.I
+)
+# Characters which can appear in URLs but not in file names on Windows:
+_INVALID_PATH_CHARS_RE = re.compile(r'[<>:"|?*\\]')
+
+
+def is_scp_like_url(url: str) -> bool:
+    """Returns whether `url` has the scp-like SSH syntax `user@host:path`."""
+    return bool(_SCP_LIKE_URL_RE.match(url))
+
+
+def is_supported_url(url: str) -> bool:
+    """Returns whether `url` is a Git repository / archive URL cfbs can add modules from."""
+    return url.startswith(SUPPORTED_URI_SCHEMES) or is_scp_like_url(url)
+
+
+def _split_url_location(url: str):
+    """Splits a URL into the part identifying the server and the path on it, e.g.
+    `ssh://git@github.com/org/repo` -> (`ssh://git@github.com`, `/org/repo`) and
+    `git@github.com:org/repo` -> (`git@github.com:`, `org/repo`)."""
+    match = _SCHEME_URL_RE.match(url) or _SCP_LIKE_URL_RE.match(url)
+    if not match:
+        raise CFBSExitError("Unsupported URL '%s'" % url)
+    return url[: match.end(1)], url[match.end(1) :]
+
+
+def split_url_reference(url: str):
+    """Splits `<url>@<commit or branch>` into (`<url>`, `<commit or branch>`), with
+    `None` if not specified. `user@` is not mistaken for a reference, and branch
+    names may contain `.` and `/` (e.g. `@3.21.x`)."""
+    location, path = _split_url_location(url)
+    if "@" not in path:
+        return url, None
+    path, reference = path.split("@", 1)
+    if not path.strip("/"):
+        raise CFBSUserError("Missing repository path before '@' in '%s'" % url)
+    if not reference:
+        raise CFBSUserError("Missing commit or branch after '@' in '%s'" % url)
+    if "@" in reference:
+        raise CFBSUserError(
+            "Cannot specify more than one commit or branch in URL '%s'" % url
+        )
+    return location + path, reference
 
 
 def local_module_name(module_path: str):
@@ -92,19 +161,15 @@ def absolute_module_name(module_path: str):
 
 
 def get_download_path(module) -> str:
-    downloads = os.path.join(cfbs_dir(), "downloads")
-
     commit = module["commit"]
     if not is_a_commit_hash(commit):
         raise CFBSExitError("'%s' is not a commit reference" % commit)
 
     url = module.get("url") or module["repo"]
     if url.endswith(SUPPORTED_ARCHIVES):
+        # Must be the same directory as in `fetch_archive()`
         url = os.path.dirname(url)
-    else:
-        url = strip_right(url, ".git")
-    repo = url[url.index("://") + 3 :]
-    repo_dir = os.path.join(downloads, repo)
+    repo_dir = _cache_dir(url)
     mkdir(repo_dir)
     return os.path.join(repo_dir, commit)
 
@@ -161,31 +226,45 @@ def absolute_module_copy(module, counter, max_length):
     )
 
 
-def _get_path_from_url(url):
-    if not url.startswith(SUPPORTED_URI_SCHEMES):
-        if "://" in url:
-            raise CFBSExitError("Unsupported URL protocol in '%s'" % url)
-        else:
-            # It's a path already, just remove trailing slashes (if any).
-            return url.rstrip("/")
-
-    path = None
-    if url.startswith("ssh://"):
-        match = re.match(r"ssh://(\w+)@(.+)", url)
-        if match is not None:
-            path = match[2]
-    path = path or url[url.index("://") + 3 :]
+def get_path_from_url(url: str) -> str:
+    """Returns the path (with `/` separators, relative to the downloads directory)
+    to cache a URL's contents in: host and path, without scheme, user and `.git`,
+    e.g. `github.com/org/repo`. Characters not allowed in file names on Windows
+    (e.g. in `host:port`) become `_`, and `.` / `..` are dropped, so that the path
+    stays inside the downloads directory."""
+    location, path = _split_url_location(url)
+    # The host (and port) without scheme, user and the `:` of `user@host:`, e.g.
+    # `github.com` for both `https://github.com` and `git@github.com:`. The user ends
+    # at the last `@`, as a password may contain `@`:
+    host = location.split("://")[-1].rsplit("@", 1)[-1].rstrip(":")
+    # Characters Windows doesn't allow in file names become `_`, e.g. `gitserver:2222`
+    # + `/org/repo/` -> `gitserver_2222//org/repo` (the empty segment is dropped below):
+    path = _INVALID_PATH_CHARS_RE.sub("_", host + "/" + path).rstrip("/")
     path = strip_right(path, ".git")
-    path = path.rstrip("/")
+    # Windows also strips trailing dots and spaces, so e.g. `...` would be `..` there:
+    return "/".join(p for p in path.split("/") if p.rstrip(". ")) or "_"
 
-    return path
+
+def _cache_dir(url: str) -> str:
+    """Returns the directory in the downloads cache for `url` (see `get_path_from_url()`)."""
+    path = get_path_from_url(url)
+    return os.path.join(cfbs_dir(), "downloads", *path.split(posixpath.sep))
 
 
-def _clone_and_checkout(url, path, treeish):
-    # NOTE: If any of these shell (git) commands fail, we will exit
+def clone_and_checkout(url, path, treeish):
+    """Clones the repository at `url` into `path` and checks out `treeish`.
+
+    git is run from the (empty or cache) parent directory of `path`, not the current
+    directory, so that a URL like `user@host:path` can't refer to a local directory
+    of that name, which git would clone instead.
+    """
+    # NOTE: If any of these git commands fail, we will exit
     if not os.path.exists(os.path.join(path, ".git")):
+        parent = os.path.dirname(os.path.abspath(path))
+        os.makedirs(parent, exist_ok=True)
         run_program(
-            ["git", "clone", "--no-checkout", *GIT_CLONE_OPTIONS, "--", url, path]
+            ["git", "clone", "--no-checkout", *GIT_CLONE_OPTIONS, "--", url, path],
+            directory=parent,
         )
     if not treeish_exists(treeish, path):
         raise CFBSExitError("%s not found in %s" % (treeish, url))
@@ -199,13 +278,11 @@ def clone_url_repo(repo_url: str, reference: Optional[str] = None):
 
     Returns path to the `cfbs.json` located in the cloned Git repository, and the Git commit hash.
     """
-    assert repo_url.startswith(SUPPORTED_URI_SCHEMES)
-    assert "@" not in repo_url or (repo_url.rindex("@") < repo_url.rindex("."))
+    assert is_supported_url(repo_url)
+    # Any `@<commit or branch>` should already have been split off into `reference`:
+    assert split_url_reference(repo_url)[1] is None
 
-    downloads = os.path.join(cfbs_dir(), "downloads")
-
-    repo_path = _get_path_from_url(repo_url)
-    repo_dir = os.path.join(downloads, repo_path)
+    repo_dir = _cache_dir(repo_url)
     os.makedirs(repo_dir, exist_ok=True)
 
     if reference is None:
@@ -217,14 +294,25 @@ def clone_url_repo(repo_url: str, reference: Optional[str] = None):
         commit = reference
     else:
         # `reference` is a branch
-        commit = ls_remote(repo_url, reference)
+        refs = ls_remote_refs(repo_url, reference)
+        if refs is None:
+            raise CFBSExitError(
+                "Failed to access repository '%s' - check the URL and your access to it"
+                % repo_url
+            )
+        commit = find_ref(refs, reference)
+        if commit is None and reference == "HEAD":
+            raise CFBSExitError(
+                "Repository '%s' has no default branch - "
+                "specify a branch or commit as <url>@<branch or commit>" % repo_url
+            )
         if commit is None:
             raise CFBSExitError(
                 "Failed to find branch %s at %s" % (reference, repo_url)
             )
 
     commit_path = os.path.join(repo_dir, commit)
-    _clone_and_checkout(repo_url, commit_path, commit)
+    clone_and_checkout(repo_url, commit_path, commit)
 
     json_path = os.path.join(commit_path, "cfbs.json")
     if os.path.exists(json_path):
@@ -256,7 +344,6 @@ def fetch_archive(
     assert url.endswith(SUPPORTED_ARCHIVES)
 
     url_path = url[url.index("://") + 3 :]
-    archive_dirname = os.path.dirname(url_path)
     archive_filename = os.path.basename(url_path)
 
     for ext in SUPPORTED_ARCHIVES:
@@ -268,7 +355,8 @@ def fetch_archive(
 
     downloads = os.path.join(cfbs_dir(), "downloads")
 
-    archive_dir = long_path(os.path.join(downloads, archive_dirname))
+    # Must be the same directory as in `get_download_path()`
+    archive_dir = long_path(_cache_dir(os.path.dirname(url)))
     if not extract_to_directory or not os.path.exists(archive_dir):
         mkdir(archive_dir)
 

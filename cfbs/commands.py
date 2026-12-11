@@ -86,9 +86,7 @@ from cfbs.utils import (
     write_json,
     rm,
     cp,
-    run_program,
     is_a_commit_hash,
-    GIT_CLONE_OPTIONS,
 )
 
 from cfbs.pretty import (
@@ -112,8 +110,11 @@ from cfbs.validate import (
 )
 from cfbs.internal_file_management import (
     absolute_module_copy,
+    clone_and_checkout,
     clone_url_repo,
-    SUPPORTED_URI_SCHEMES,
+    get_path_from_url,
+    is_supported_url,
+    split_url_reference,
     fetch_archive,
     get_download_path,
     local_module_copy,
@@ -455,12 +456,27 @@ def remove_command(to_remove: List[str]):
                 return module
         return None
 
-    def _get_modules_by_url(name) -> list:
-        r = []
-        for module in modules:
-            if "url" in module and module["url"] == name:
-                r.append(module)
-        return r
+    def _repo_path(url):
+        try:
+            return get_path_from_url(url)
+        except CFBSExitError:
+            return None
+
+    def _get_modules_by_url(url) -> list:
+        # Match the same repository regardless of scheme, user and `.git`, e.g.
+        # `git@github.com:org/repo.git` matches `https://github.com/org/repo`,
+        # and if `@<commit or branch>` is given, only the module(s) using it:
+        reference = None
+        if not url.endswith(SUPPORTED_ARCHIVES):
+            url, reference = split_url_reference(url)
+        repo = _repo_path(url)
+        return [
+            m
+            for m in modules
+            if "url" in m
+            and (m["url"] == url or (repo and _repo_path(m["url"]) == repo))
+            and reference in (None, m.get("branch"), m.get("commit"))
+        ]
 
     modules_to_remove = set()
 
@@ -482,7 +498,7 @@ def remove_command(to_remove: List[str]):
     )
 
     for name in to_remove:
-        if name.startswith(SUPPORTED_URI_SCHEMES):
+        if is_supported_url(name):
             matches = _get_modules_by_url(name)
             if not matches:
                 raise CFBSExitError("Could not find module with URL '%s'" % name)
@@ -697,6 +713,13 @@ def update_command(to_update):
             log.warning("Module '%s' not in build. Skipping its update." % update.name)
             continue
         if "url" in old_module:
+            if old_module["url"].endswith(SUPPORTED_ARCHIVES):
+                log.warning(
+                    "Module '%s' was added from an archive URL, which can't be updated. "
+                    % old_module["name"]
+                    + "Skipping its update."
+                )
+                continue
             branch = old_module.get("branch")
             path, commit = clone_url_repo(old_module["url"], branch)
             remote_config = CFBSJson(
@@ -931,8 +954,7 @@ def _download_dependencies(config: CFBSConfig, redownload=False, ignore_versions
                         % (module["subdirectory"], name, url)
                         + "Please check cfbs.json for possible typos."
                     )
-                run_program(["git", "clone", *GIT_CLONE_OPTIONS, "--", url, commit_dir])
-                run_program(["git", "checkout", commit], directory=commit_dir)
+                clone_and_checkout(url, commit_dir, commit)
             else:
                 try:
                     versions = get_json(_VERSION_INDEX)

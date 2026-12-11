@@ -33,6 +33,8 @@ from cfbs.utils import (
 from cfbs.internal_file_management import (
     SUPPORTED_URI_SCHEMES,
     clone_url_repo,
+    is_supported_url,
+    split_url_reference,
     fetch_archive,
     SUPPORTED_ARCHIVES,
 )
@@ -159,18 +161,16 @@ class CFBSConfig(CFBSJson):
         url_commit = None
         url_branch = None
         if url.endswith(SUPPORTED_ARCHIVES):
+            if not url.startswith("https://"):
+                raise CFBSUserError(
+                    "Archives can only be added from HTTPS URLs, not '%s'" % url
+                )
             config_path, url_commit = fetch_archive(url, checksum)
         else:
-            assert url.startswith(SUPPORTED_URI_SCHEMES)
+            assert is_supported_url(url)
 
-            reference = None
-            if "@" in url and (url.rindex("@") > url.rindex(".")):
-                # commit or branch specified together with the URL
-                url, reference = url.rsplit("@", 1)
-                if "@" in url and (url.rindex("@") > url.rindex(".")):
-                    raise CFBSUserError(
-                        "Cannot specify more than one commit or branch for one add URL"
-                    )
+            # commit or branch optionally specified together with the URL
+            url, reference = split_url_reference(url)
             config_path, url_commit = clone_url_repo(url, reference)
 
             # a branch name and a commit hash are distinguished as follows:
@@ -480,7 +480,7 @@ class CFBSConfig(CFBSJson):
         assert type(modules_in_build_key) is list
         before = {m["name"] for m in modules_in_build_key}
 
-        if to_add[0].startswith(SUPPORTED_URI_SCHEMES):
+        if is_supported_url(to_add[0]):
             self._add_using_url(
                 url=to_add[0],
                 to_add=to_add[1:],
@@ -489,13 +489,24 @@ class CFBSConfig(CFBSJson):
                 explicit_build_steps=explicit_build_steps,
             )
         else:
-            # for this `if` to be valid, module names containing `://` should be illegal
-            if "://" in to_add[0]:
-                raise CFBSUserError(
-                    "URI scheme not supported. The supported URI schemes are: "
-                    + ", ".join(SUPPORTED_URI_SCHEMES)
-                )
             for m in to_add:
+                if is_supported_url(m):
+                    raise CFBSUserError(
+                        "A URL must be the first argument to 'cfbs add', not '%s'" % m
+                    )
+                # Module names (`NAME[@VERSION]`) can't contain `:`, nor `/` after `@`,
+                # so unless it's a path, this is likely an unsupported or mistyped URL,
+                # e.g. `git@host/repo`:
+                if (
+                    not m.startswith(("./", "/"))
+                    and not os.path.exists(m)
+                    and (":" in m or "/" in m.partition("@")[2])
+                ):
+                    raise CFBSUserError(
+                        "'%s' is not a supported URL. Supported URLs start with %s, "
+                        "or have the form user@host:path"
+                        % (m, ", ".join(SUPPORTED_URI_SCHEMES))
+                    )
                 if is_module_absolute(m):
                     if not os.path.exists(m):
                         raise CFBSUserError("Absolute path module doesn't exist")

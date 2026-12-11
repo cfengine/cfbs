@@ -20,7 +20,7 @@ import pytest
 import cfbs.internal_file_management as internal_file_management
 import cfbs.utils
 from cfbs.build import _localize_file_inputs, _perform_append_step
-from cfbs.internal_file_management import _clone_and_checkout, _extract, fetch_archive
+from cfbs.internal_file_management import clone_and_checkout, _extract, fetch_archive
 from cfbs.utils import (
     CFBSExitError,
     _windows_posix_shell,
@@ -193,7 +193,7 @@ def test_clone_and_checkout(tmp_path):
     source = str(tmp_path / "source repo")
     commit = _git_repo(source, {"policy.cf": "bundle agent x {}\n"})
     clone = str(tmp_path / "it's a clone")  # a shell would split or choke on these
-    _clone_and_checkout(source, clone, commit)
+    clone_and_checkout(source, clone, commit)
     with open(os.path.join(clone, "policy.cf")) as f:
         assert f.read() == "bundle agent x {}\n"
 
@@ -206,7 +206,7 @@ def test_clone_and_checkout_keeps_line_endings(tmp_path, monkeypatch):
     # As on Windows: autocrlf=true by Git for Windows' config, and eol's default (native)
     _write(str(tmp_path / "gitconfig"), "[core]\n\tautocrlf = true\n\teol = crlf\n")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
-    _clone_and_checkout(source, str(tmp_path / "clone"), commit)
+    clone_and_checkout(source, str(tmp_path / "clone"), commit)
     with open(str(tmp_path / "clone" / "policy.cf"), "rb") as f:
         assert f.read() == b"a\nb\n"
 
